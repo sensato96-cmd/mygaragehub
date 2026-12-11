@@ -213,6 +213,7 @@ button.ct-btn:focus-visible{outline:2px solid #fff;outline-offset:3px}
 @property --a{syntax:"<color>";inherits:true;initial-value:#fff}
 @property --b{syntax:"<color>";inherits:true;initial-value:#f3f4f7}
 
+.ct-scene.gs{border:1px solid var(--p-line);border-radius:var(--r-md);height:clamp(340px,48svh,470px);margin:0 0 28px;box-shadow:0 18px 40px rgba(0,0,0,.45)}
 .brand-logo{height:38px;width:auto;display:block}
 
 .drawer-bg{position:fixed;inset:0;z-index:20;background:rgba(4,5,7,.76);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;justify-content:flex-end;animation:fadeIn .2s ease}
@@ -1110,7 +1111,7 @@ function render(){
     if(!db||!(loaded.v&&loaded.e&&loaded.i)){app.innerHTML=head()+'<div class="garage-bg"><div class="wrap"><p class="mut" style="padding:48px 0">Cargando tu garaje…</p></div></div>';return}
     var id=vid();var v=id&&veh(id);
     app.innerHTML=v?renderVeh(v):renderHome();
-    if(v)setupScrollSpy();
+    if(v)setupScrollSpy();else mountGarageSphere();
   }else{
     app.innerHTML=renderLanding();
     bindLoginForms();
@@ -1242,14 +1243,54 @@ function ctResolveStories(){
   return ctPromise;
 }
 
-function mountClosing(){
-  var root=document.getElementById('ctScene');if(!root)return;
+var ctKeep={t:0,drag:0,seen:false};
+function mountClosing(){ctMount('ctScene',ctResolveStories,function(it){activeStory=it.story;render()})}
+function mountGarageSphere(){ctMount('gsScene',ctResolveVehicles,function(it){go(it.id)})}
+function ctMount(id,resolver,onPick){
+  var root=document.getElementById(id);if(!root)return;
   var tok={dead:false},cleanups=[],live={speed:1.3,boost:2.5,hot:false};
   closingStop=function(){tok.dead=true;cleanups.forEach(function(f){try{f()}catch(e){}})};
   ctButtonFx(root,live,cleanups);
-  ctResolveStories().then(function(alive){
+  resolver().then(function(alive){
     if(tok.dead||!alive.length)return;
-    ctSphere(root,alive,live,tok,cleanups);
+    ctSphere(root,alive,live,tok,cleanups,onPick);
+  });
+}
+
+// Ficha generada para un vehículo sin foto: nombre, matrícula y logo.
+var gsCache={};
+function ctVehCard(v,logoImg){
+  var c=document.createElement('canvas');c.width=640;c.height=480;
+  var x=c.getContext('2d');
+  var g=x.createLinearGradient(0,0,640,480);g.addColorStop(0,'#232a38');g.addColorStop(1,'#0b0c0f');
+  x.fillStyle=g;x.fillRect(0,0,640,480);
+  if(logoImg&&logoImg.width){var w=300,h=w*logoImg.height/logoImg.width;x.globalAlpha=.18;x.drawImage(logoImg,640-w-28,480-h-28,w,h);x.globalAlpha=1}
+  x.fillStyle='rgba(255,255,255,.14)';x.fillRect(36,40,56,3);
+  var nm=String(v.name||'Vehículo'),fs=64,F='"Barlow Condensed",Barlow,Arial,sans-serif';
+  x.fillStyle='#fff';x.textBaseline='alphabetic';
+  x.font='600 '+fs+'px '+F;
+  while(x.measureText(nm).width>570&&fs>28){fs-=4;x.font='600 '+fs+'px '+F}
+  x.fillText(nm,36,170);
+  x.fillStyle='rgba(255,255,255,.72)';x.font='500 30px Barlow,Arial,sans-serif';
+  x.fillText(v.plate?fmtPlate(v.plate):'',36,222);
+  return c.toDataURL('image/jpeg',.86);
+}
+function ctResolveVehicles(){
+  var lg=new Image();
+  var logoReady=new Promise(function(r){lg.onload=lg.onerror=function(){r()};lg.src=LOGO});
+  return logoReady.then(function(){
+    return Promise.all(vehicles.map(function(v){
+      var ph=v.photo&&U(v.photo),key=v.id+'|'+(ph||'');
+      if(gsCache[key])return Promise.resolve(gsCache[key]);
+      return new Promise(function(res){
+        var done=function(src){var it={id:v.id,src:src};gsCache[key]=it;res(it)};
+        if(!ph)return done(ctVehCard(v,lg));
+        var im=new Image();
+        im.onload=function(){done(ph)};
+        im.onerror=function(){done(ctVehCard(v,lg))};
+        im.src=ph;
+      });
+    }));
   });
 }
 
@@ -1325,10 +1366,10 @@ function ctButtonFx(root,live,cleanups){
   });
 }
 
-function ctSphere(root,alive,live,tok,cleanups){
-  var field=document.getElementById('ctField'),origin=document.getElementById('ctOrigin'),copy=document.getElementById('ctCopy');
+function ctSphere(root,alive,live,tok,cleanups,onPick){
+  var field=root.querySelector('.ct-field'),origin=root.querySelector('.ct-origin'),copy=root.querySelector('.ct-copy');
   if(!field||!origin||!copy)return;
-  var ROWS=10,FOV=47,FILL=0.9,lay=null,tiles=[];
+  var ROWS=Number(root.getAttribute('data-rows'))||10,FOV=47,FILL=0.9,lay=null,tiles=[];
   var reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function build(){
@@ -1349,12 +1390,14 @@ function ctSphere(root,alive,live,tok,cleanups){
       d.appendChild(im);frag.appendChild(d);tiles.push(d);
     }
     origin.appendChild(frag);
+    if(ctKeep.seen)field.style.transition='none';
+    ctKeep.seen=true;
     field.classList.add('on');
   }
   build();
   var ro=new ResizeObserver(build);ro.observe(root);ro.observe(copy);
 
-  var t=0,drag=0,vel=0,push=0,rate=reduce?1:live.boost,last=performance.now(),raf=0,down=null,onScreen=true;
+  var t=ctKeep.t,drag=ctKeep.drag,vel=0,push=0,rate=reduce?1:live.boost,last=performance.now(),raf=0,down=null,onScreen=true;
   function frame(now){
     var dt=Math.min(0.034,(now-last)/1000);last=now;
     var target=live.hot?live.boost:1;
@@ -1403,8 +1446,8 @@ function ctSphere(root,alive,live,tok,cleanups){
       var hit=document.elementFromPoint(e.clientX,e.clientY);
       hit=hit&&hit.closest&&hit.closest('[data-tile]');
       if(hit&&field.contains(hit)){
-        var st=alive[lay.img[Number(hit.getAttribute('data-tile'))]];
-        if(st){activeStory=st.story;render()}   // al tocar una ficha se abre su historia
+        var it=alive[lay.img[Number(hit.getAttribute('data-tile'))]];
+        if(it)onPick(it);   // al tocar una ficha se abre su historia / su vehículo
       }
     }
   }
@@ -1413,6 +1456,7 @@ function ctSphere(root,alive,live,tok,cleanups){
   window.addEventListener('pointerup',onUp);
   window.addEventListener('pointercancel',onUp);
   cleanups.push(function(){
+    ctKeep.t=t;ctKeep.drag=drag;
     cancelAnimationFrame(raf);io.disconnect();ro.disconnect();
     field.removeEventListener('pointerdown',onDown);
     window.removeEventListener('pointermove',onMove);
@@ -1556,8 +1600,8 @@ function renderLanding(){
   h+='</div></div></section>';
 
   h+='<section class="ct-scene" id="ctScene">'
-    +'<div class="ct-field" id="ctField" aria-hidden="true"><div class="ct-origin" id="ctOrigin"></div></div>'
-    +'<div class="ct-copy" id="ctCopy">'
+    +'<div class="ct-field" aria-hidden="true"><div class="ct-origin"></div></div>'
+    +'<div class="ct-copy">'
       +'<h2>Tu garaje, bajo control técnico.</h2>'
       +'<button class="ct-btn" type="button" data-a="'+(me.id?'go-garage':'open-drawer')+'">'
         +'<canvas class="ct-fx" aria-hidden="true"></canvas>'
@@ -1705,6 +1749,21 @@ function renderHome(){
 
   var h=head()+'<div class="garage-bg"><div class="wrap">'
     +'<div class="intro"><div><div class="eyebrow">Perfil Privado · Gestión de Flota</div><h1>Mi garaje</h1><p>Documentación, vencimientos e historial técnico de tus vehículos.</p></div><button class="p-light" data-a="newv">+ Añadir vehículo</button></div>';
+
+  if(vehicles.length){
+    h+='<section class="ct-scene gs" id="gsScene" data-rows="9" aria-label="Tus vehículos">'
+      +'<div class="ct-field" aria-hidden="true"><div class="ct-origin"></div></div>'
+      +'<div class="ct-copy">'
+        +'<h2>'+vehicles.length+(vehicles.length===1?' vehículo':' vehículos')+' en tu garaje</h2>'
+        +'<button class="ct-btn" type="button" data-a="newv">'
+          +'<canvas class="ct-fx" aria-hidden="true"></canvas>'
+          +'<span class="ct-av" aria-hidden="true"><img src="'+LOGO+'" alt=""></span>'
+          +'<span class="ct-txt"><span class="ct-lab">Añadir vehículo <span aria-hidden="true">+</span></span>'
+          +'<span class="ct-sub">Toca una ficha para abrirla</span></span>'
+        +'</button>'
+      +'</div>'
+    +'</section>';
+  }
 
   if(vehicles.length){
     h+='<div class="kpi-strip">'
