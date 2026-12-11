@@ -213,7 +213,13 @@ button.ct-btn:focus-visible{outline:2px solid #fff;outline-offset:3px}
 @property --a{syntax:"<color>";inherits:true;initial-value:#fff}
 @property --b{syntax:"<color>";inherits:true;initial-value:#f3f4f7}
 
-.ct-scene.gs{border:1px solid var(--p-line);border-radius:var(--r-md);height:clamp(340px,48svh,470px);margin:0 0 28px;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+.ct-scene.top{height:clamp(560px,calc(100svh - 70px),900px);border-top:0;border-bottom:1px solid var(--p-line)}
+.gs-bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.gs-bg .ct-field{cursor:default;opacity:0}
+.gs-bg .ct-field.on{opacity:.34}
+.gs-bg:after{content:"";position:absolute;inset:0;background:radial-gradient(70% 60% at 50% 40%,rgba(9,10,13,.35) 0%,rgba(9,10,13,.78) 100%),linear-gradient(rgba(9,10,13,.55),rgba(9,10,13,.55))}
+.garage-bg>.wrap{position:relative;z-index:1}
+.foot{position:relative;z-index:1}
 .brand-logo{height:38px;width:auto;display:block}
 
 .drawer-bg{position:fixed;inset:0;z-index:20;background:rgba(4,5,7,.76);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;justify-content:flex-end;animation:fadeIn .2s ease}
@@ -1245,10 +1251,10 @@ function ctResolveStories(){
 
 var ctKeep={t:0,drag:0,seen:false};
 function mountClosing(){ctMount('ctScene',ctResolveStories,function(it){activeStory=it.story;render()})}
-function mountGarageSphere(){ctMount('gsScene',ctResolveVehicles,function(it){go(it.id)})}
+function mountGarageSphere(){ctMount('gsBg',ctResolveVehicles,function(it){go(it.id)})}
 function ctMount(id,resolver,onPick){
   var root=document.getElementById(id);if(!root)return;
-  var tok={dead:false},cleanups=[],live={speed:1.3,boost:2.5,hot:false};
+  var tok={dead:false},cleanups=[],live={speed:Number(root.getAttribute('data-speed'))||1.3,boost:2.5,hot:false};
   closingStop=function(){tok.dead=true;cleanups.forEach(function(f){try{f()}catch(e){}})};
   ctButtonFx(root,live,cleanups);
   resolver().then(function(alive){
@@ -1368,15 +1374,17 @@ function ctButtonFx(root,live,cleanups){
 
 function ctSphere(root,alive,live,tok,cleanups,onPick){
   var field=root.querySelector('.ct-field'),origin=root.querySelector('.ct-origin'),copy=root.querySelector('.ct-copy');
-  if(!field||!origin||!copy)return;
+  if(!field||!origin)return;
+  var STATIC=root.hasAttribute('data-static');
   var ROWS=Number(root.getAttribute('data-rows'))||10,FOV=47,FILL=0.9,lay=null,tiles=[];
   var reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function build(){
-    var r=root.getBoundingClientRect(),c=copy.getBoundingClientRect();
+    var r=root.getBoundingClientRect();
     if(!r.width||!r.height)return;
-    var cx=r.left+r.width/2,cy=r.top+r.height/2,mg=r.width<768?32/3:16;
-    var safe={x0:c.left-cx-mg,y0:c.top-cy-mg,x1:c.right-cx+mg,y1:c.bottom-cy+mg};
+    var safe={x0:-1,y0:-1,x1:1,y1:1};
+    if(copy){var c=copy.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,mg=r.width<768?32/3:16;
+      safe={x0:c.left-cx-mg,y0:c.top-cy-mg,x1:c.right-cx+mg,y1:c.bottom-cy+mg}}
     lay=ctLayout(r.width,r.height,safe,ROWS,FOV,FILL,alive.length);
     field.style.perspective=lay.F+'px';
     origin.innerHTML='';tiles=[];
@@ -1395,7 +1403,7 @@ function ctSphere(root,alive,live,tok,cleanups,onPick){
     field.classList.add('on');
   }
   build();
-  var ro=new ResizeObserver(build);ro.observe(root);ro.observe(copy);
+  var ro=new ResizeObserver(build);ro.observe(root);if(copy)ro.observe(copy);
 
   var t=ctKeep.t,drag=ctKeep.drag,vel=0,push=0,rate=reduce?1:live.boost,last=performance.now(),raf=0,down=null,onScreen=true;
   function frame(now){
@@ -1451,14 +1459,14 @@ function ctSphere(root,alive,live,tok,cleanups,onPick){
       }
     }
   }
-  field.addEventListener('pointerdown',onDown);
+  if(!STATIC)field.addEventListener('pointerdown',onDown);
   window.addEventListener('pointermove',onMove);
   window.addEventListener('pointerup',onUp);
   window.addEventListener('pointercancel',onUp);
   cleanups.push(function(){
     ctKeep.t=t;ctKeep.drag=drag;
     cancelAnimationFrame(raf);io.disconnect();ro.disconnect();
-    field.removeEventListener('pointerdown',onDown);
+    if(!STATIC)field.removeEventListener('pointerdown',onDown);
     window.removeEventListener('pointermove',onMove);
     window.removeEventListener('pointerup',onUp);
     window.removeEventListener('pointercancel',onUp);
@@ -1548,6 +1556,20 @@ function renderLanding(){
     +(me.id?'Mi Garaje ('+vehicles.length+')':'Acceso Garaje')
   +'</button></div>';
 
+
+  h+='<section class="ct-scene top" id="ctScene">'
+    +'<div class="ct-field" aria-hidden="true"><div class="ct-origin"></div></div>'
+    +'<div class="ct-copy">'
+      +'<h2>Tu garaje, bajo control técnico.</h2>'
+      +'<button class="ct-btn" type="button" data-a="'+(me.id?'go-garage':'open-drawer')+'">'
+        +'<canvas class="ct-fx" aria-hidden="true"></canvas>'
+        +'<span class="ct-av" aria-hidden="true"><img src="'+LOGO+'" alt=""></span>'
+        +'<span class="ct-txt"><span class="ct-lab">'+(me.id?'Abrir Mi Garaje':'Acceso Garaje')+' <span aria-hidden="true">→</span></span>'
+        +'<span class="ct-sub">ITV, seguros y facturas en un solo sitio</span></span>'
+      +'</button>'
+    +'</div>'
+  +'</section>';
+
   h+='<section class="p-stage">'
     +'<div class="p-grid-lines"></div>'+heroBg()+carSilhouetteSvg()
     +'<div class="wrap" style="width:100%">'
@@ -1599,18 +1621,7 @@ function renderLanding(){
 
   h+='</div></div></section>';
 
-  h+='<section class="ct-scene" id="ctScene">'
-    +'<div class="ct-field" aria-hidden="true"><div class="ct-origin"></div></div>'
-    +'<div class="ct-copy">'
-      +'<h2>Tu garaje, bajo control técnico.</h2>'
-      +'<button class="ct-btn" type="button" data-a="'+(me.id?'go-garage':'open-drawer')+'">'
-        +'<canvas class="ct-fx" aria-hidden="true"></canvas>'
-        +'<span class="ct-av" aria-hidden="true"><img src="'+LOGO+'" alt=""></span>'
-        +'<span class="ct-txt"><span class="ct-lab">'+(me.id?'Abrir Mi Garaje':'Acceso Garaje')+' <span aria-hidden="true">→</span></span>'
-        +'<span class="ct-sub">ITV, seguros y facturas en un solo sitio</span></span>'
-      +'</button>'
-    +'</div>'
-  +'</section>';
+
 
   if(drawerOpen){
     h+='<div class="drawer-bg" id="drawerBg">'
@@ -1747,22 +1758,13 @@ function renderHome(){
   var totalCost=0,totalPend=0;
   entries.forEach(function(e){if(e.status!=='planned')totalCost+=(Number(e.cost)||0);else totalPend++});
 
-  var h=head()+'<div class="garage-bg"><div class="wrap">'
+  var h=head()+'<div class="garage-bg">'
+    +(vehicles.length?'<div class="gs-bg" id="gsBg" data-rows="8" data-speed="0.55" data-static="1" aria-hidden="true"><div class="ct-field"><div class="ct-origin"></div></div></div>':'')
+    +'<div class="wrap">'
     +'<div class="intro"><div><div class="eyebrow">Perfil Privado · Gestión de Flota</div><h1>Mi garaje</h1><p>Documentación, vencimientos e historial técnico de tus vehículos.</p></div><button class="p-light" data-a="newv">+ Añadir vehículo</button></div>';
 
   if(vehicles.length){
-    h+='<section class="ct-scene gs" id="gsScene" data-rows="9" aria-label="Tus vehículos">'
-      +'<div class="ct-field" aria-hidden="true"><div class="ct-origin"></div></div>'
-      +'<div class="ct-copy">'
-        +'<h2>'+vehicles.length+(vehicles.length===1?' vehículo':' vehículos')+' en tu garaje</h2>'
-        +'<button class="ct-btn" type="button" data-a="newv">'
-          +'<canvas class="ct-fx" aria-hidden="true"></canvas>'
-          +'<span class="ct-av" aria-hidden="true"><img src="'+LOGO+'" alt=""></span>'
-          +'<span class="ct-txt"><span class="ct-lab">Añadir vehículo <span aria-hidden="true">+</span></span>'
-          +'<span class="ct-sub">Toca una ficha para abrirla</span></span>'
-        +'</button>'
-      +'</div>'
-    +'</section>';
+    // (la esfera de fotos va como fondo decorativo, ver gsBg)
   }
 
   if(vehicles.length){
