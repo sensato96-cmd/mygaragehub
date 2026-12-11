@@ -1863,7 +1863,7 @@ function renderHome(){
   var h=head()+'<div class="garage-bg">'
     +(vehicles.length?'<div class="gs-bg" id="gsBg" data-rows="8" data-speed="0.55" data-static="1" aria-hidden="true"><div class="ct-field"><div class="ct-origin"></div></div></div>':'')
     +'<div class="wrap">'
-    +'<div class="intro"><div><div class="eyebrow">Perfil Privado · Gestión de Flota</div><h1>Mi garaje</h1><p>Documentación, vencimientos e historial técnico de tus vehículos.</p></div><button class="p-light" data-a="newv">+ Añadir vehículo</button></div>';
+    +'<div class="intro"><div><div class="eyebrow">Perfil Privado · Gestión de Flota</div><h1>Mi garaje</h1><p>Documentación, vencimientos e historial técnico de tus vehículos.</p></div><div class="acts"><button class="s-dark" data-a="newvficha">Desde ficha técnica</button><button class="p-light" data-a="newv">+ Añadir vehículo</button></div></div>';
 
   if(vehicles.length){
     // (la esfera de fotos va como fondo decorativo, ver gsBg)
@@ -1964,6 +1964,7 @@ function renderVeh(v){
     +'<div class="info-item"><small>Propietario</small><b>'+esc(v.owner||'Mío')+'</b></div>'
     +(v.plate?'<div class="info-item"><small>Matrícula</small><b>'+esc(fmtPlate(v.plate))+'</b></div>':'')
     +(v.vin?'<div class="info-item"><small>Bastidor (VIN)</small><b>'+esc(v.vin)+'</b></div>':'')
+    +specItems(v.specs)
     +'</div>'+(v.notes?'<div class="info-notes">'+esc(v.notes)+'</div>':'')+'</div>'
     +'<div class="acts"><button class="p-light" data-a="newe">+ Intervención</button><button class="s-dark" data-a="newp">+ Pendiente</button><button class="s-dark" data-a="editv">Editar</button>'+(assets?'<button class="s-dark" data-a="photo">Foto</button>':'')+'<button class="d" data-a="delv">Borrar</button></div></div>';
 
@@ -2050,6 +2051,47 @@ function vForm(v){
     var d={name:x.name.trim(),plate:x.plate.trim(),km:num(x.km),owner:x.owner.trim()||'Mío',vin:x.vin.trim(),notes:x.notes.trim(),insuranceDate:x.insuranceDate||'',itvDate:x.itvDate||''};
     return v.id?db.doc('vehicles/'+v.id).update(d):db.collection('vehicles').add(d).then(function(r){go(r.id)})})
 }
+var SPEC_FIELDS=[
+  {k:'marca',l:'Marca (D.1)'},{k:'modelo',l:'Denominación comercial (D.3)'},{k:'version',l:'Tipo / variante / versión (D.2)'},
+  {k:'fechaMatriculacion',l:'1ª matriculación (B)',type:'date'},{k:'combustible',l:'Combustible (P.3)'},{k:'codigoMotor',l:'Código de motor (P.5)'},
+  {k:'cilindradaCc',l:'Cilindrada cm³ (P.1)',type:'number',u:' cm³'},{k:'potenciaKw',l:'Potencia neta kW (P.2)',type:'number',u:' kW'},
+  {k:'mmaKg',l:'MMA kg (F.1)',type:'number',u:' kg'},{k:'masaOrdenMarchaKg',l:'Masa en orden de marcha kg (G)',type:'number',u:' kg'},
+  {k:'plazas',l:'Plazas (S.1)',type:'number'},{k:'co2Gkm',l:'CO₂ g/km (V.7)',type:'number',u:' g/km'}];
+function specItems(sp){
+  if(!sp)return'';
+  return SPEC_FIELDS.map(function(f){var v=sp[f.k];if(v==null||v==='')return'';
+    if(f.type==='date'){var d=String(v).split('-');if(d.length===3)v=d[2]+'/'+d[1]+'/'+d[0]}
+    return '<div class="info-item"><small>'+esc(f.l.replace(/ \(.*\)$/,''))+'</small><b>'+esc(v)+(f.u||'')+'</b></div>'}).join('')}
+function blobToB64(b){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result).split(',')[1])};r.onerror=function(){rej(new Error('No se pudo leer el archivo'))};r.readAsDataURL(b)})}
+function fichaBusy(msg){var o=document.createElement('div');o.className='modal';o.innerHTML='<div class="sheet"><p style="margin:0">'+esc(msg)+'</p></div>';document.body.appendChild(o);return o}
+function fichaErr(e){
+  if(e&&e.context&&typeof e.context.json==='function')return e.context.json().then(function(j){return (j&&j.error)||e.message||'Error'}).catch(function(){return e.message||'Error'});
+  return Promise.resolve((e&&e.message)||'Error desconocido')}
+function fichaFlow(){
+  var inp=document.createElement('input');inp.type='file';inp.accept='image/*,application/pdf';
+  inp.onchange=function(){
+    var f=inp.files[0];if(!f)return;
+    var ov=fichaBusy('Leyendo la ficha técnica…');
+    shrink(f).then(function(b){return blobToB64(b).then(function(d){return{mime:b.type||f.type,data:d}})})
+    .then(function(p){
+      if(p.data.length>6500000)throw new Error('El archivo es demasiado grande (máx. ~4,5 MB). Prueba con una foto.');
+      return sb.functions.invoke('parse-ficha',{body:p})})
+    .then(function(r){if(r.error)throw r.error;if(!r.data||r.data.error)throw new Error((r.data&&r.data.error)||'Sin datos');ov.remove();fichaForm(r.data)})
+    .catch(function(e){ov.remove();fichaErr(e).then(function(m){alert('No se pudo leer la ficha: '+m)})})};
+  inp.click()}
+function fichaForm(x){
+  var fs=[{k:'name',l:'Nombre del vehículo',v:[x.marca,x.modelo].filter(Boolean).join(' ')},
+    {row:[{k:'plate',l:'Matrícula (A)',v:x.matricula},{k:'vin',l:'Bastidor (E)',v:x.vin}]}];
+  for(var i=0;i<SPEC_FIELDS.length;i+=2){
+    fs.push({row:SPEC_FIELDS.slice(i,i+2).map(function(f){return{k:'s_'+f.k,l:f.l,type:f.type,v:x[f.k]}})})}
+  modal('Revisa los datos leídos',fs,function(v){
+    if(!v.name.trim())throw new Error('Falta el nombre');
+    var sp={};SPEC_FIELDS.forEach(function(f){var raw=v['s_'+f.k];if(raw==null||String(raw).trim()==='')return;sp[f.k]=f.type==='number'?num(raw):String(raw).trim()});
+    var d={name:v.name.trim(),plate:v.plate.trim(),vin:v.vin.trim().toUpperCase(),owner:'Mío',specs:sp};
+    return db.collection('vehicles').add(d).then(function(r){go(r.id)})});
+  var m=document.body.lastElementChild,h2=m&&m.querySelector('h2');
+  if(h2){var w=(x.warnings||[]).join(' ');
+    h2.insertAdjacentHTML('afterend','<p style="margin:0 0 14px;font-size:.9rem;opacity:.8">Comprueba sobre todo matrícula y bastidor antes de guardar.'+(w?' <span class="bad">'+esc(w)+'</span>':'')+'</p>')}}
 function eForm(vId,e,planned){
   e=e||{};var isP=e.id?e.status==='planned':planned;var fromPlan=!!e._finish;
   var fs=[{k:'title',l:isP?'Qué hay que hacer':'Trabajo realizado (ej. Cambio de aceite y filtros)',v:e.title}];
@@ -2117,6 +2159,7 @@ app.addEventListener('click',function(ev){
   else if(a==='flt'){filterAlerts=false;filterOwner=b.getAttribute('data-v')||'ALL';render()}
   else if(a==='flt-al'){filterAlerts=!filterAlerts;render()}
   else if(a==='newv')vForm();
+  else if(a==='newvficha')fichaFlow();
   else if(a==='editv')vForm(veh(cur));
   else if(a==='newe')eForm(cur,null,false);
   else if(a==='newp')eForm(cur,null,true);
@@ -2167,7 +2210,7 @@ document.addEventListener('keydown',function(e){
 
 var BUCKET='garage';
 var MAP={
-  vehicles:{owner:'owner_label',name:'name',plate:'plate',vin:'vin',km:'km',notes:'notes',insuranceDate:'insurance_date',itvDate:'itv_date',photo:'photo_path'},
+  vehicles:{owner:'owner_label',name:'name',plate:'plate',vin:'vin',km:'km',notes:'notes',insuranceDate:'insurance_date',itvDate:'itv_date',photo:'photo_path',specs:'specs'},
   entries:{vehicleId:'vehicle_id',status:'status',title:'title',date:'date',km:'km',cost:'cost',by:'by_who',parts:'parts',desc:'notes',dueDate:'due_date',dueKm:'due_km'},
   invoices:{vehicleId:'vehicle_id',entryId:'entry_id',title:'title',date:'date',amount:'amount',shop:'shop',notes:'notes',fileId:'file_path',pdf:'is_pdf'}
 };
